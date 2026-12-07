@@ -171,3 +171,29 @@ export async function updateInventoryStock(id: string, newStock: number) {
     return { success: false, error: errorMessage }
   }
 }
+
+export async function ensurePommesInventoryItem() {
+  try {
+    const auth = (await cookies()).get("gk_auth")?.value
+    if (auth !== "role_admin" && auth !== "role_finance") {
+      return { success: false, error: "Keine Berechtigung" }
+    }
+    const { data: existing, error: lookupError } = await supabaseAdmin
+      .from("inventory_items")
+      .select("id, name, stock")
+      .ilike("name", "Pommes")
+      .maybeSingle()
+    if (lookupError) return { success: false, error: lookupError.message }
+    if (existing) return { success: true, item: existing }
+
+    const { data: created, error: insertError } = await supabaseAdmin
+      .from("inventory_items")
+      .insert({ name: "Pommes", stock: 0 })
+      .select("id, name, stock")
+      .single()
+    if (insertError) return { success: false, error: insertError.message }
+    return { success: true, item: created }
+  } catch (err: unknown) {
+    return { success: false, error: err instanceof Error ? err.message : "Ein unbekannter Fehler ist aufgetreten." }
+  }
+}

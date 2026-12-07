@@ -3,11 +3,80 @@ import { NextResponse } from "next/server"
 import { createClient } from "@supabase/supabase-js"
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib"
 import { fitText } from "@/lib/pdf-text"
-import { buildRevenueWeeklyReport, formatBerlinDate, formatBerlinTime, getISOWeekDateRange, type RevenueOrder } from "@/lib/kitchen"
+import { buildRevenueAllDatesSummary, buildRevenueWeeklyReport, formatBerlinDate, formatBerlinTime, getISOWeekDateRange, type RevenueOrder } from "@/lib/kitchen"
 
 interface RevenueQueryOrder extends RevenueOrder {
   customer_name: string | null
   is_cancelled: boolean
+  order_items: Array<RevenueOrder["order_items"][number] & { price_at_time: number }>
+}
+
+const euro = (value: number) => new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(value)
+
+function drawAllDatesOverview(document: PDFDocument, orders: RevenueQueryOrder[], font: PDFFont, bold: PDFFont) {
+  const summary = buildRevenueAllDatesSummary(orders)
+  const rows = summary.products
+  const start = orders[0]?.created_at
+  const end = orders[orders.length - 1]?.created_at
+  const range = start && end ? `${formatBerlinDate(start)} - ${formatBerlinDate(end)}` : "Alle Zeiträume"
+  const pageSize: [number, number] = [595.28, 841.89]
+  let page = document.addPage(pageSize)
+  let y = 798
+
+  const drawHeader = (continued = false) => {
+    page.drawText(continued ? "Gesamtübersicht (Fortsetzung)" : "Gesamtübersicht", { x: 42, y, size: 20, font: bold })
+    y -= 22
+    page.drawText(`Alle Zeiträume · ${range}`, { x: 42, y, size: 10, font })
+    y -= 34
+  }
+  drawHeader()
+
+  const kpis = [
+    ["Gesamtumsatz", euro(summary.total)],
+    ["Bezahlte Bestellungen", String(summary.orderCount)],
+    ["Verkaufte Artikel", String(summary.quantity)],
+  ]
+  kpis.forEach(([label, value], index) => {
+    const x = 42 + index * 170
+    page.drawRectangle({ x, y: y - 43, width: 164, height: 54, borderColor: rgb(0.2, 0.2, 0.2), borderWidth: 0.8 })
+    page.drawText(label, { x: x + 8, y: y - 8, size: 8, font })
+    page.drawText(fitText(value, bold, 12, 148), { x: x + 8, y: y - 29, size: 12, font: bold })
+  })
+  y -= 70
+  page.drawText("Umsatz und verkaufte Menge je Produkt", { x: 42, y, size: 11, font: bold })
+  y -= 18
+
+  const drawTableHeader = () => {
+    page.drawRectangle({ x: 42, y: y - 4, width: 511, height: 17, color: rgb(0.9, 0.9, 0.9) })
+    drawCell(page, "Produkt", 42, y + 1, 350, bold, 8)
+    drawCell(page, "Menge", 398, y + 1, 65, bold, 8)
+    drawCell(page, "Umsatz", 475, y + 1, 78, bold, 8)
+    y -= 17
+  }
+  drawTableHeader()
+  if (rows.length === 0) {
+    drawCell(page, "Keine bezahlten Artikel vorhanden", 42, y, 511, font, 8)
+  } else {
+    rows.forEach((item, index) => {
+      if (y < 58) {
+        page = document.addPage(pageSize)
+        y = 798
+        drawHeader(true)
+        drawTableHeader()
+      }
+      if (index % 2 === 1) page.drawRectangle({ x: 42, y: y - 4, width: 511, height: 17, color: rgb(0.96, 0.96, 0.96) })
+      drawCell(page, item.name, 42, y + 1, 350, font, 8)
+      drawCell(page, String(item.quantity), 398, y + 1, 65, font, 8)
+      drawCell(page, euro(item.revenue), 475, y + 1, 78, font, 8)
+      y -= 17
+    })
+  }
+
+  document.getPages().forEach((overviewPage, index) => {
+    overviewPage.drawLine({ start: { x: 42, y: 30 }, end: { x: 553, y: 30 }, thickness: 0.6, color: rgb(0.35, 0.35, 0.35) })
+    overviewPage.drawText("Einnahmenübersicht - Gesamtzeitraum", { x: 42, y: 17, size: 7, font })
+    overviewPage.drawText(`Seite ${index + 1}`, { x: 500, y: 17, size: 7, font })
+  })
 }
 
 function drawCell(page: PDFPage, value: string, x: number, y: number, width: number, font: PDFFont, size = 8) {
@@ -185,6 +254,7 @@ export async function POST(request: Request) {
   const document = await PDFDocument.create()
   const font = await document.embedFont(StandardFonts.Helvetica)
   const bold = await document.embedFont(StandardFonts.HelveticaBold)
+  if (!requestedWeek) drawAllDatesOverview(document, orders, font, bold)
   for (const week of weeks) drawWeeklyReport(document, buildRevenueWeeklyReport(orders, week), font, bold)
   const bytes = await document.save()
   const body = new Uint8Array(bytes).buffer as ArrayBuffer

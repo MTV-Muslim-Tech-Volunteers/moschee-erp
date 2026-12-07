@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { berlinWeekKey, buildRevenueData, buildRevenueMonthWeekData, buildRevenueWeekData, buildRevenueWeeklyReport, filterKitchenOrders, formatEur, formatOrderTimestamp, formatWeekDateRange, getEscalationSummary, getISOWeek, parseRevenueItemString, summarizeActiveItems, type KitchenOrder, type RevenueOrder } from "./kitchen"
+import { berlinWeekKey, buildRevenueAllDatesSummary, buildRevenueData, buildRevenueMonthWeekData, buildRevenueWeekData, buildRevenueWeeklyReport, filterKitchenOrders, formatEur, formatOrderTimestamp, formatWeekDateRange, getEscalationSummary, getISOWeek, parseRevenueItemString, summarizeActiveItems, type KitchenOrder, type RevenueOrder } from "./kitchen"
 
 const order = (overrides: Partial<RevenueOrder>): RevenueOrder => ({
   id: "order",
@@ -91,6 +91,34 @@ describe("kitchen revenue", () => {
 
     expect(result).toMatchObject({ total: 12, orderCount: 1, average: 12, orders: [{ id: "paid" }, { id: "unpaid" }, { id: "cancelled" }] })
     expect(result.items).toEqual([{ name: "6x Nuggets", quantity: 2 }])
+  })
+
+  it("summarizes all-date product quantities and revenue from paid non-cancelled orders", () => {
+    const result = buildRevenueAllDatesSummary([
+      order({ id: "one", total_price: 10, order_items: [
+        { quantity: 2, price_at_time: 3, products: { name_de: "Pommes" } },
+        { quantity: 1, price_at_time: 4, products: { name_de: "Tee" } },
+      ] }),
+      order({ id: "two", total_price: 6, order_items: [
+        { quantity: 1, price_at_time: 3, products: { name_de: "Pommes" } },
+      ] }),
+      order({ id: "unpaid", is_paid: false, total_price: 20, order_items: [
+        { quantity: 5, price_at_time: 3, products: { name_de: "Pommes" } },
+      ] }),
+      order({ id: "cancelled", is_cancelled: true, total_price: 10, order_items: [
+        { quantity: 4, price_at_time: 3, products: { name_de: "Pommes" } },
+      ] }),
+    ])
+
+    expect(result).toEqual({
+      total: 16,
+      orderCount: 2,
+      quantity: 4,
+      products: [
+        { name: "Pommes", quantity: 3, revenue: 9 },
+        { name: "Tee", quantity: 1, revenue: 4 },
+      ],
+    })
   })
 
   it("shows only the time for recent orders and date plus time after 24 hours", () => {

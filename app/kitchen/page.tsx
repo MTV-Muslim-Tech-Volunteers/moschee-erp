@@ -11,6 +11,7 @@ import {
   updateProductAvailability,
   updateAllProductAvailability,
   updateInventoryStock,
+  ensurePommesInventoryItem,
 } from './actions'
 
 import ProductAvailabilityPanel from '@/components/kitchen/ProductAvailabilityPanel'
@@ -36,6 +37,10 @@ export default function KitchenPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const mountedRef = useRef(true)
   const pollingRef = useRef<number | null>(null)
+  const pendingStockRef = useRef(new Map<string, number>())
+  const pommesEnsuredRef = useRef(false)
+  const pendingOrderRef = useRef(new Map<string, Partial<KitchenOrder>>())
+  const pendingProductRef = useRef(new Map<string, boolean>())
 
   const activeItemsSummary = useMemo(() => summarizeActiveItems(orders), [orders])
 
@@ -55,7 +60,7 @@ export default function KitchenPage() {
       .limit(100)
 
     if (!error && data && mountedRef.current) {
-      setOrders(data as KitchenOrder[])
+      setOrders((data as KitchenOrder[]).map((order) => ({ ...order, ...pendingOrderRef.current.get(order.id) })))
       setLastRefresh(new Date())
     }
   }, [])
@@ -67,17 +72,29 @@ export default function KitchenPage() {
       .order("name_de", { ascending: true })
 
     if (!error && data && mountedRef.current) {
-      setProducts(data as Product[])
+      setProducts((data as Product[]).map((product) => pendingProductRef.current.has(product.id)
+        ? { ...product, is_available: pendingProductRef.current.get(product.id)! }
+        : product))
     }
   }, [])
 
   const fetchInventory = useCallback(async () => {
+    if (!pommesEnsuredRef.current) {
+      pommesEnsuredRef.current = true
+      const pommesResult = await ensurePommesInventoryItem()
+      if (!pommesResult.success) console.error("Pommes-Inventar konnte nicht sichergestellt werden:", pommesResult.error)
+    }
     const { data, error } = await supabase
       .from("inventory_items")
       .select("id, name, stock")
       .order("name", { ascending: true })
     if (!error && data && mountedRef.current) {
-      setInventory(data as InventoryItem[])
+      setInventory((current) => {
+        const serverItems = data as InventoryItem[]
+        return serverItems.map((item) => pendingStockRef.current.has(item.id)
+          ? { ...item, stock: pendingStockRef.current.get(item.id)! }
+          : item)
+      })
     }
   }, [])
 
@@ -131,40 +148,48 @@ export default function KitchenPage() {
   }, [fetchOrders, fetchProducts, fetchInventory, refreshData, silentRefresh])
 
   const togglePaid = useCallback(async (id: string, current: boolean) => {
+    pendingOrderRef.current.set(id, { ...pendingOrderRef.current.get(id), is_paid: !current })
+    setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, is_paid: !current } : o)))
     const result = await updateOrderStatus(id, { is_paid: !current })
-    if (result.success) {
-      setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, is_paid: !current } : o)))
-    } else {
+    pendingOrderRef.current.delete(id)
+    if (!result.success) {
+      setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, is_paid: current } : o)))
       alert("Fehler beim Bezahlen: " + result.error)
     }
   }, [])
 
   const toggleReady = useCallback(async (id: string, current: boolean) => {
+    pendingOrderRef.current.set(id, { ...pendingOrderRef.current.get(id), is_ready: !current })
+    setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, is_ready: !current } : o)))
     const result = await updateOrderStatus(id, { is_ready: !current })
-    if (result.success) {
-      setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, is_ready: !current } : o)))
-    } else {
+    pendingOrderRef.current.delete(id)
+    if (!result.success) {
+      setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, is_ready: current } : o)))
       alert("Fehler beim Status-Update: " + result.error)
     }
   }, [])
 
   const deleteOrder = useCallback(async (id: string) => {
+    const deletedOrder = orders.find((o) => o.id === id)
+    setOrders((prev) => prev.filter((o) => o.id !== id))
     const result = await deleteOrderAction(id)
-    if (result.success) {
-      setOrders((prev) => prev.filter((o) => o.id !== id))
-    } else {
+    if (!result.success) {
+      if (deletedOrder) setOrders((prev) => prev.some((o) => o.id === id) ? prev : [deletedOrder, ...prev])
       alert("Fehler beim Stornieren: " + result.error)
     }
-  }, [])
+  }, [orders])
 
   const toggleProductAvailability = useCallback(
     async (id: string, current: boolean) => {
+      pendingProductRef.current.set(id, !current)
+      setProducts((prev) => prev.map((p) => p.id === id ? { ...p, is_available: !current } : p))
       const result = await updateProductAvailability(id, !current)
+      pendingProductRef.current.delete(id)
       if (result.success) {
-        setProducts((prev) =>
-          prev.map((p) => (p.id === id ? { ...p, is_available: !current } : p))
-        )
         fetchOrders()
+      } else {
+        setProducts((prev) => prev.map((p) => p.id === id ? { ...p, is_available: current } : p))
+        alert("Fehler beim Ändern der Verfügbarkeit: " + result.error)
       }
     },
     [fetchOrders]
@@ -172,23 +197,33 @@ export default function KitchenPage() {
 
   const toggleAllProductAvailability = useCallback(
     async (available: boolean) => {
+      const previous = products
+      for (const product of products) pendingProductRef.current.set(product.id, available)
+      setProducts((prev) => prev.map((p) => ({ ...p, is_available: available })))
       const result = await updateAllProductAvailability(available)
+      for (const product of products) pendingProductRef.current.delete(product.id)
       if (result.success) {
-        setProducts((prev) => prev.map((p) => ({ ...p, is_available: available })))
         fetchOrders()
+      } else {
+        setProducts(previous)
+        alert("Fehler beim Ändern der Verfügbarkeit: " + result.error)
       }
     },
-    [fetchOrders]
+    [fetchOrders, products]
   )
 
   const handleStockChange = async (id: string, currentStock: number, delta: number) => {
     const newStock = Math.max(0, currentStock + delta) 
+    pendingStockRef.current.set(id, newStock)
     setInventory(prev => prev.map(item => item.id === id ? { ...item, stock: newStock } : item))
     
     const result = await updateInventoryStock(id, newStock)
     if (!result.success) {
+      pendingStockRef.current.delete(id)
+      setInventory(prev => prev.map(item => item.id === id ? { ...item, stock: currentStock } : item))
       alert("Fehler beim Speichern des Bestands: " + result.error)
-      fetchInventory() 
+    } else {
+      pendingStockRef.current.delete(id)
     }
   }
 

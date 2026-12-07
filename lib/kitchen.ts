@@ -74,7 +74,43 @@ export interface RevenueOrder {
   total_price: number | null
   is_paid: boolean
   is_cancelled?: boolean
-  order_items: Array<Pick<OrderItem, 'quantity'> & { products: Pick<Product, 'name_de'> | Pick<Product, 'name_de'>[] | null }>
+  order_items: Array<Pick<OrderItem, 'quantity'> & { price_at_time?: number; products: Pick<Product, 'name_de'> | Pick<Product, 'name_de'>[] | null }>
+}
+
+export interface RevenueProductSummary {
+  name: string
+  quantity: number
+  revenue: number
+}
+
+export interface RevenueAllDatesSummary {
+  total: number
+  orderCount: number
+  quantity: number
+  products: RevenueProductSummary[]
+}
+
+export function buildRevenueAllDatesSummary(orders: RevenueOrder[]): RevenueAllDatesSummary {
+  const paidOrders = orders.filter((order) => order.is_paid && !order.is_cancelled)
+  const products = new Map<string, RevenueProductSummary>()
+  for (const order of paidOrders) {
+    for (const item of order.order_items) {
+      const product = Array.isArray(item.products) ? item.products[0] : item.products
+      const name = product?.name_de ?? 'Unbekannt'
+      const summary = products.get(name) ?? { name, quantity: 0, revenue: 0 }
+      summary.quantity += item.quantity
+      summary.revenue += item.quantity * (item.price_at_time ?? 0)
+      products.set(name, summary)
+    }
+  }
+  const productRows = Array.from(products.values())
+    .sort((a, b) => b.revenue - a.revenue || b.quantity - a.quantity || a.name.localeCompare(b.name, 'de'))
+  return {
+    total: paidOrders.reduce((sum, order) => sum + (order.total_price ?? 0), 0),
+    orderCount: paidOrders.length,
+    quantity: productRows.reduce((sum, item) => sum + item.quantity, 0),
+    products: productRows,
+  }
 }
 
 export interface RevenueWeek {

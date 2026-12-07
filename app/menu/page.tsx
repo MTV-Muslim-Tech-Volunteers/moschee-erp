@@ -109,40 +109,59 @@ export default function MenuPage() {
 
   const placeOrder = useCallback(
     async (customerName: string) => {
-      const total = cart.reduce((sum, item) => sum + item.product.price * item.quantity, 0)
-
-      const { data: orderData, error: orderError } = await supabase
-        .from("orders")
-        .insert({ customer_name: customerName, total_price: total })
-        .select()
-        .single()
-
-      if (orderError || !orderData) throw new Error(orderError?.message)
-
-      const items = cart.map((item) => ({
-        order_id: orderData.id,
-        product_id: item.product.id,
-        quantity: item.quantity,
-        price_at_time: item.product.price,
-      }))
-
-      const { error: itemsError } = await supabase.from("order_items").insert(items)
-      if (itemsError) throw new Error(itemsError.message)
-
-      const newTrackedOrder: TrackedOrder = {
-        id: orderData.id,
+      const submittedCart = cart
+      const provisionalId = `pending-${Date.now()}`
+      const provisionalOrder: TrackedOrder = {
+        id: provisionalId,
         created_at: new Date().toISOString(),
         is_ready: false,
-        is_cancelled: false
+        is_cancelled: false,
       }
-      
-      setTrackedOrders(prev => {
-        const updated = [newTrackedOrder, ...prev]
+      setTrackedOrders((prev) => {
+        const updated = [provisionalOrder, ...prev]
         localStorage.setItem("my_tracked_orders", JSON.stringify(updated))
         return updated
       })
+      const total = submittedCart.reduce((sum, item) => sum + item.product.price * item.quantity, 0)
 
-      setCart([])
+      try {
+        const { data: orderData, error: orderError } = await supabase
+          .from("orders")
+          .insert({ customer_name: customerName, total_price: total })
+          .select()
+          .single()
+
+        if (orderError || !orderData) throw new Error(orderError?.message)
+
+        const items = submittedCart.map((item) => ({
+          order_id: orderData.id,
+          product_id: item.product.id,
+          quantity: item.quantity,
+          price_at_time: item.product.price,
+        }))
+
+        const { error: itemsError } = await supabase.from("order_items").insert(items)
+        if (itemsError) {
+          await supabase.from("orders").delete().eq("id", orderData.id)
+          throw new Error(itemsError.message)
+        }
+
+        const newTrackedOrder: TrackedOrder = { ...provisionalOrder, id: orderData.id }
+        setTrackedOrders((prev) => {
+          const updated = prev.map((order) => order.id === provisionalId ? newTrackedOrder : order)
+          localStorage.setItem("my_tracked_orders", JSON.stringify(updated))
+          return updated
+        })
+
+        setCart((prev) => prev === submittedCart ? [] : prev)
+      } catch (error) {
+        setTrackedOrders((prev) => {
+          const updated = prev.filter((order) => order.id !== provisionalId)
+          localStorage.setItem("my_tracked_orders", JSON.stringify(updated))
+          return updated
+        })
+        throw error
+      }
     },
     [cart]
   )

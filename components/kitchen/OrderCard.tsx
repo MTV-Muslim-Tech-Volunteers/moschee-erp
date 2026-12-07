@@ -51,14 +51,12 @@ export default function OrderCard({ order, onTogglePaid, onToggleReady, onDelete
 
   async function handleTogglePaid() {
     setToggling(true)
-    await onTogglePaid(order.id, order.is_paid)
-    setToggling(false)
+    try { await onTogglePaid(order.id, order.is_paid) } finally { setToggling(false) }
   }
 
   async function handleToggleReady() {
     setToggling(true)
-    await onToggleReady(order.id, order.is_ready)
-    setToggling(false)
+    try { await onToggleReady(order.id, order.is_ready) } finally { setToggling(false) }
   }
 
   // Double Click Logic
@@ -129,12 +127,12 @@ export default function OrderCard({ order, onTogglePaid, onToggleReady, onDelete
 
       <div className="flex flex-col gap-2 px-3.5 pb-3">
         <div className="grid grid-cols-2 gap-2">
-          <button onClick={handleToggleReady} disabled={toggling} className={`min-h-11 rounded-xl px-3 py-2.5 text-xs font-semibold transition-all active:scale-[0.98] ${order.is_ready ? 'bg-[#2a221b] text-stone-300 hover:bg-[#322921]' : 'bg-[#d9a36c] text-[#20150d] hover:bg-[#e0b072]'}`}>{order.is_ready ? 'Wieder in Arbeit' : 'Fertig'}</button>
+          <button onClick={handleToggleReady} disabled={toggling} className={`min-h-11 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all active:scale-[0.98] disabled:opacity-60 ${order.is_ready ? 'border-[#514334] bg-[#2b241d] text-[#d9c7ae] hover:bg-[#342a20]' : 'border-[#94703e]/60 bg-[#3b3020] text-[#e8c78d] hover:bg-[#463923]'}`}>{order.is_ready ? 'Wieder in Arbeit' : 'Fertig'}</button>
           
           <button
             onClick={handleDeleteClick}
             disabled={toggling || isCancelling}
-            className="group relative min-h-11 overflow-hidden rounded-xl px-3 py-2.5 text-xs font-semibold transition-all active:scale-[0.98] bg-red-500/10 text-red-300 hover:bg-red-500/18 touch-none select-none"
+            className="group relative min-h-11 overflow-hidden rounded-xl border border-[#874b3d]/55 bg-[#30201b] px-3 py-2.5 text-xs font-semibold text-[#d9a393] transition-all hover:border-[#a55d4c]/65 hover:bg-[#39231d] active:scale-[0.98] disabled:opacity-60 touch-none select-none"
             type="button"
           >
             <span className="relative z-10">
@@ -142,7 +140,7 @@ export default function OrderCard({ order, onTogglePaid, onToggleReady, onDelete
             </span>
           </button>
         </div>
-        <button onClick={handleTogglePaid} disabled={toggling} className={`min-h-11 w-full rounded-xl px-3 py-2.5 text-sm font-semibold transition-all active:scale-[0.98] flex items-center justify-center gap-2 ${order.is_paid ? 'bg-[#2a221b] text-stone-300 hover:bg-[#322921]' : 'bg-emerald-500 text-white hover:bg-emerald-600'}`}>{order.is_paid ? 'Unbezahlt' : 'Bezahlt'}</button>
+        <button onClick={handleTogglePaid} disabled={toggling} className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold transition-all active:scale-[0.98] disabled:opacity-60 ${order.is_paid ? 'border-[#4b4935] bg-[#28271e] text-[#d1cda8] hover:bg-[#323024]' : 'border-[#62623b]/65 bg-[#30301f] text-[#d0cf91] hover:bg-[#3a3a25]'}`}>{order.is_paid ? 'Als offen markieren' : 'Bezahlt'}</button>
       </div>
     </div>
   )

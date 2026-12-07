@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { PDFDocument } from "pdf-lib"
 
 const cookieGet = vi.fn()
 const queryResult = vi.fn()
@@ -51,6 +52,20 @@ describe("POST /api/finance/revenue-pdf", () => {
     expect(response.headers.get("Content-Type")).toBe("application/pdf")
     expect(response.headers.get("Content-Disposition")).toContain("Einnahmen_2026-W42.pdf")
     expect(new TextDecoder().decode((await response.arrayBuffer()).slice(0, 5))).toBe("%PDF-")
+  })
+
+  it("puts the all-dates overview before the weekly reports", async () => {
+    queryResult.mockResolvedValue({
+      data: [
+        order("Ali", "Pommes"),
+        order("Ayşe", "Tee", { created_at: "2026-10-19T12:00:00.000Z" }),
+      ],
+      error: null,
+    })
+    const response = await POST(request({}))
+    const pdf = await PDFDocument.load(await response.arrayBuffer())
+    expect(response.status).toBe(200)
+    expect(pdf.getPageCount()).toBe(3)
   })
 
   it("creates a PDF for names with emoji, Arabic text, Turkish letters and newlines", async () => {
